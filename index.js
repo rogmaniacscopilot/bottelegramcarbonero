@@ -13,22 +13,27 @@ const ABI = [
     "event NuevoMensajeAvisado(address indexed remitente, string mensaje)"
 ];
 
+let provider;
+let contratoCarbonero;
+let heartbeatInterval;
+
 async function iniciarBot() {
     if (!TELEGRAM_TOKEN || !CHAT_ID) {
         console.error("❌ ERROR CRÍTICO: Falta configurar TELEGRAM_TOKEN o CHAT_ID en Render.");
         return;
     }
 
+    // Limpiamos intervalos viejos si estamos reconectando
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
+
     try {
-        // Inicializamos el WebSocketProvider de v6
-        const provider = new ethers.WebSocketProvider(RPC_WS_URL);
-        const contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
+        console.log("🔌 Conectando a la blockchain por WebSocket...");
+        provider = new ethers.WebSocketProvider(RPC_WS_URL);
+        contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
 
-        console.log("🎧 Escuchando nuevos mensajes en el Mural Carbonero (Vía WebSockets)...");
-
+        // Escuchamos el evento
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
             console.log(`\n¡Llegó un mensaje! De: ${remitente} | Texto: ${mensaje}`);
-
             const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensaje}`;
             const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage?chat_id=${CHAT_ID}&text=${encodeURIComponent(textoTelegram)}`;
 
@@ -40,16 +45,47 @@ async function iniciarBot() {
             }
         });
 
-        // Forma segura en v6 de escuchar errores en el proveedor WebSocket sin romper la app
-        provider.on("error", (error) => {
-            console.error("⚠️ Error en el proveedor WebSocket:", error);
+        console.log("🎧 Escuchando nuevos mensajes en el Mural Carbonero...");
+
+        // --- EL LATIDO DE CORAZÓN (HEARTBEAT) ---
+        // Le preguntamos el número de bloque al nodo cada 30 segundos para mantener el canal activo
+        heartbeatInterval = setInterval(async () => {
+            try {
+                if (provider) {
+                    await provider.getBlockNumber();
+                    console.log("💓 Latido: Conexión con la blockchain activa.");
+                }
+            } catch (err) {
+                console.log("💔 Latido fallido. La conexión se quedó sorda. Reconectando...");
+                reconnect();
+            }
+        }, 30000); // 30 segundos
+
+        // Detectar si el WebSocket se cierra de manera nativa
+        provider.websocket.addEventListener("close", () => {
+            console.log("🔌 El socket se cerró. Intentando reconectar...");
+            reconnect();
+        });
+
+        provider.websocket.addEventListener("error", (e) => {
+            console.error("⚠️ Error detectado en el socket:", e);
+            reconnect();
         });
 
     } catch (e) {
-        console.error("❌ Error al conectar el WebSocket:", e);
-        console.log("🔄 Reintentando conexión en 5 segundos...");
-        setTimeout(iniciarBot, 5000);
+        console.error("❌ Error al inicializar el WebSocket:", e);
+        reconnect();
     }
+}
+
+function reconnect() {
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
+    // Destruimos el proveedor viejo para que no queden procesos huérfanos
+    if (provider) {
+        try { provider.destroy(); } catch(e) {}
+    }
+    console.log("🔄 Intentando reconectar en 5 segundos...");
+    setTimeout(iniciarBot, 5000);
 }
 
 // --- SERVIDOR FANTASMA PARA RENDER ---
