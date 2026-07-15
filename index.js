@@ -46,7 +46,6 @@ async function iniciarBot() {
         console.log("🎧 Escuchando nuevos mensajes en el Mural Carbonero...");
 
         // --- EL LATIDO DE CORAZÓN OPTIMIZADO (90 SEGUNDOS) ---
-        // Espaciamos a 1 minuto y medio. Súper liviano para el nodo y 100% seguro contra caídas.
         heartbeatInterval = setInterval(async () => {
             try {
                 if (provider) {
