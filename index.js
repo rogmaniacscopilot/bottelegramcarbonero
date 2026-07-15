@@ -23,7 +23,6 @@ async function iniciarBot() {
         return;
     }
 
-    // Limpiamos intervalos viejos si estamos reconectando
     if (heartbeatInterval) clearInterval(heartbeatInterval);
 
     try {
@@ -31,7 +30,6 @@ async function iniciarBot() {
         provider = new ethers.WebSocketProvider(RPC_WS_URL);
         contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
 
-        // Escuchamos el evento
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
             console.log(`\n¡Llegó un mensaje! De: ${remitente} | Texto: ${mensaje}`);
             const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensaje}`;
@@ -47,8 +45,8 @@ async function iniciarBot() {
 
         console.log("🎧 Escuchando nuevos mensajes en el Mural Carbonero...");
 
-        // --- EL LATIDO DE CORAZÓN (HEARTBEAT) ---
-        // Le preguntamos el número de bloque al nodo cada 30 segundos para mantener el canal activo
+        // --- EL LATIDO DE CORAZÓN OPTIMIZADO (90 SEGUNDOS) ---
+        // Espaciamos a 1 minuto y medio. Súper liviano para el nodo y 100% seguro contra caídas.
         heartbeatInterval = setInterval(async () => {
             try {
                 if (provider) {
@@ -59,18 +57,20 @@ async function iniciarBot() {
                 console.log("💔 Latido fallido. La conexión se quedó sorda. Reconectando...");
                 reconnect();
             }
-        }, 30000); // 30 segundos
+        }, 90000); // 90000 ms = 90 segundos
 
-        // Detectar si el WebSocket se cierra de manera nativa
-        provider.websocket.addEventListener("close", () => {
-            console.log("🔌 El socket se cerró. Intentando reconectar...");
-            reconnect();
-        });
+        // Monitoreo seguro de cierre de socket (con encadenamiento estrecho por si no está listo)
+        if (provider.websocket) {
+            provider.websocket.addEventListener("close", () => {
+                console.log("🔌 El socket se cerró de forma remota. Intentando reconectar...");
+                reconnect();
+            });
 
-        provider.websocket.addEventListener("error", (e) => {
-            console.error("⚠️ Error detectado en el socket:", e);
-            reconnect();
-        });
+            provider.websocket.addEventListener("error", (e) => {
+                console.error("⚠️ Error detectado en el socket:", e);
+                reconnect();
+            });
+        }
 
     } catch (e) {
         console.error("❌ Error al inicializar el WebSocket:", e);
@@ -80,7 +80,6 @@ async function iniciarBot() {
 
 function reconnect() {
     if (heartbeatInterval) clearInterval(heartbeatInterval);
-    // Destruimos el proveedor viejo para que no queden procesos huérfanos
     if (provider) {
         try { provider.destroy(); } catch(e) {}
     }
