@@ -1,0 +1,13 @@
+{
+  "name": "bot-carbonero",
+  "version": "1.0.0",
+  "description": "Bot Web3 para Telegram",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "ethers": "^6.13.1",
+    "express": "^4.19.2"
+  }
+}
