@@ -8,7 +8,7 @@ const PROXY_ADDRESS = "0xB4047FD588b8477491A571Bd2522DDE5BE10FD7f";
 const RPC_WS_URL = "wss://ethereum-sepolia-rpc.publicnode.com";
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
-const CHAT_ID = process.env.CHAT_ID;
+const CHAT_ID = process.env.CHAT_ID; // Tu ID personal (Moderador)
 const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
 
 // LA SERVER WALLET QUE FONDEASTE EN THIRDWEB
@@ -23,53 +23,133 @@ let provider;
 let contratoCarbonero;
 let heartbeatInterval;
 
+// Almacén temporal en memoria para los mensajes que esperan aprobación
+const mensajesPendientes = new Map();
+
 // 1. INICIALIZAR EL BOT DE TELEGRAM
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 
-// --- LÓGICA DE ESCRITURA (API DIRECTA + ETHERS) ---
+// --- LÓGICA DE REFECCIÓN DE COMANDO (HINCHA) ---
 bot.onText(/\/gritar (.+)/, async (msg, match) => {
-    const chatId = msg.chat.id;
+    const originalChatId = msg.chat.id;
     const mensajeDelUsuario = match[1];
+    const remitenteNombre = msg.from.username ? `@${msg.from.username}` : msg.from.first_name;
 
-    try {
-        bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
+    // Generamos un ID único para esta solicitud de moderación
+    const solicitudId = Date.now().toString();
 
-        // Traducimos el texto a la "Data" hexadecimal que pide Thirdweb
-        const iface = new ethers.utils.Interface(ABI);
-        const encodedData = iface.encodeFunctionData("dejarMensaje", [mensajeDelUsuario]);
+    // Guardamos la información del mensaje temporalmente
+    mensajesPendientes.set(solicitudId, {
+        originalChatId: originalChatId,
+        mensaje: mensajeDelUsuario,
+        remitente: remitenteNombre
+    });
 
-        // Llamamos a la API de Thirdweb pasándole exactamente lo que pide
-        const response = await fetch("https://api.thirdweb.com/v1/transactions", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "x-secret-key": THIRDWEB_SECRET_KEY
-            },
-            body: JSON.stringify({
-                chainId: "11155111", 
-                from: SERVER_WALLET_ADDRESS,
-                transactions: [
-                    {
-                        to: PROXY_ADDRESS,
-                        data: encodedData
-                    }
+    // 1. Avisamos al usuario que está en lista de espera
+    bot.sendMessage(originalChatId, "⏳ Tu mensaje fue enviado a moderación. Esperando la aprobación del administrador... 💛🖤");
+
+    // 2. Te enviamos la solicitud a vos en tu chat privado (CHAT_ID)
+    bot.sendMessage(CHAT_ID, `🔔 **NUEVA SOLICITUD DE MODERACIÓN**\n\n👤 **De:** ${remitenteNombre}\n📝 **Mensaje:** "${mensajeDelUsuario}"\n\n¿Aprobás que se grabe en la blockchain?`, {
+        parse_mode: "Markdown",
+        reply_markup: {
+            inline_keyboard: [
+                [
+                    { text: "✅ Aprobar", callback_data: `approve_${solicitudId}` },
+                    { text: "❌ Rechazar", callback_data: `reject_${solicitudId}` }
                 ]
-            })
-        });
+            ]
+        }
+    });
+});
 
-        const data = await response.json();
-        console.log("Respuesta de Thirdweb API:", data);
+// --- LÓGICA DE INTERACCIÓN CON LOS BOTONES (SÓLO PARA VOS) ---
+bot.on("callback_query", async (callbackQuery) => {
+    const action = callbackQuery.data; // Ej: "approve_17123123"
+    const adminChatId = callbackQuery.message.chat.id;
+    const messageId = callbackQuery.message.message_id;
 
-        // CORRECCIÓN AQUÍ: Ahora comprobamos correctamente "transactionIds"
-        if (data.result && data.result.transactionIds) {
-            bot.sendMessage(chatId, `🎉 ¡Tu mensaje fue puesto en cola y se está grabando gratis en la blockchain!\nEn unos segundos aparecerá mágicamente en el mural.`);
-        } else {
-            throw new Error(JSON.stringify(data));
+    if (action.startsWith("approve_") || action.startsWith("reject_")) {
+        const [tipoAccion, solicitudId] = action.split("_");
+        const datosMensaje = mensajesPendientes.get(solicitudId);
+
+        // Si por alguna razón el servidor se reinició y el mensaje ya no está en memoria
+        if (!datosMensaje) {
+            bot.answerCallbackQuery(callbackQuery.id, { text: "Error: La solicitud expiró o el bot se reinició." });
+            return;
         }
 
-    } catch (error) {
-        console.error("Error al usar la API de Thirdweb:", error);
-        bot.sendMessage(chatId, "❌ Hubo un error al intentar grabar el mensaje. Asegurate de que la Wallet del Servidor tenga saldo.");
+        if (tipoAccion === "approve") {
+            bot.answerCallbackQuery(callbackQuery.id, { text: "Procesando en la blockchain..." });
+            
+            // Actualizamos tu mensaje en Telegram para que sepas que se está procesando
+            bot.editMessageText(`⏳ Procesando y pagando gas para: "${datosMensaje.mensaje}"...`, {
+                chat_id: adminChatId,
+                message_id: messageId
+            });
+
+            try {
+                // Traducimos el texto a hexadecimal
+                const iface = new ethers.utils.Interface(ABI);
+                const encodedData = iface.encodeFunctionData("dejarMensaje", [datosMensaje.mensaje]);
+
+                // Mandamos la transacción a Thirdweb
+                const response = await fetch("https://api.thirdweb.com/v1/transactions", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "x-secret-key": THIRDWEB_SECRET_KEY
+                    },
+                    body: JSON.stringify({
+                        chainId: "11155111", 
+                        from: SERVER_WALLET_ADDRESS,
+                        transactions: [
+                            {
+                                to: PROXY_ADDRESS,
+                                data: encodedData
+                            }
+                        ]
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.result && data.result.transactionIds) {
+                    // Modificamos tu pantalla de admin confirmando la aprobación
+                    bot.editMessageText(`✅ **APROBADO Y GRABADO**\n\n👤 **De:** ${datosMensaje.remitente}\n📝 **Mensaje:** "${datosMensaje.mensaje}"\n\nLa transacción fue enviada a la blockchain gratis.`, {
+                        chat_id: adminChatId,
+                        message_id: messageId
+                    });
+
+                    // Le avisamos al hincha en su respectivo chat
+                    bot.sendMessage(datosMensaje.originalChatId, `🎉 ¡Tu mensaje fue **aprobado** por el administrador y se está grabando gratis en el mural!\n\n📝 "${datosMensaje.mensaje}"`);
+                } else {
+                    throw new Error(JSON.stringify(data));
+                }
+
+            } catch (error) {
+                console.error("Error al procesar con Thirdweb:", error);
+                bot.editMessageText(`❌ **Fallo al enviar a blockchain**\n\nMensaje: "${datosMensaje.mensaje}"`, {
+                    chat_id: adminChatId,
+                    message_id: messageId
+                });
+                bot.sendMessage(datosMensaje.originalChatId, `❌ Lo sentimos. Hubo un error técnico al intentar grabar tu mensaje.`);
+            }
+
+        } else if (tipoAccion === "reject") {
+            bot.answerCallbackQuery(callbackQuery.id, { text: "Mensaje rechazado con éxito." });
+
+            // Modificamos tu pantalla confirmando el rechazo
+            bot.editMessageText(`❌ **MENSAJE RECHAZADO**\n\n👤 **De:** ${datosMensaje.remitente}\n📝 **Mensaje:** "${datosMensaje.mensaje}"`, {
+                chat_id: adminChatId,
+                message_id: messageId
+            });
+
+            // Le avisamos al hincha en su chat
+            bot.sendMessage(datosMensaje.originalChatId, `❌ Tu mensaje "${datosMensaje.mensaje}" fue rechazado por moderación.`);
+        }
+
+        // Limpiamos la memoria para no acumular basura
+        mensajesPendientes.delete(solicitudId);
     }
 });
 
@@ -90,6 +170,7 @@ async function iniciarLector() {
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
             console.log(`\n¡Llegó un mensaje! De: ${remitente} | Texto: ${mensaje}`);
             const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensaje}`;
+            // Esto envía una notificación al grupo o canal cuando ya se minó el bloque
             bot.sendMessage(CHAT_ID, textoTelegram);
         });
 
@@ -129,7 +210,7 @@ function reconnect() {
 // --- SERVIDOR FANTASMA PARA RENDER ---
 const PORT = process.env.PORT || 3000;
 app.get("/", (req, res) => {
-    res.send("Bot Carbonero escuchando y escribiendo en la blockchain 24/7 💛🖤");
+    res.send("Bot Carbonero escuchando y moderando mensajes en la blockchain 24/7 💛🖤");
 });
 
 app.listen(PORT, () => {
