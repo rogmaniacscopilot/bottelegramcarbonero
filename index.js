@@ -21,10 +21,10 @@ let provider;
 let contratoCarbonero;
 let heartbeatInterval;
 
-// 1. INICIALIZAR EL BOT DE TELEGRAM PARA RECIBIR COMANDOS
+// 1. INICIALIZAR EL BOT DE TELEGRAM
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 
-// 2. INICIALIZAR THIRDWEB PARA PAGAR EL GAS
+// 2. INICIALIZAR THIRDWEB
 const sdk = ThirdwebSDK.fromPrivateKey(
     THIRDWEB_SECRET_KEY,
     "sepolia",
@@ -38,13 +38,8 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
 
     try {
         bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
-        
-        // Obtenemos el contrato a través de Thirdweb
         const contract = await sdk.getContract(PROXY_ADDRESS);
-        
-        // Ejecutamos la función (Asegurate de que "dejarMensaje" sea el nombre correcto en tu contrato Solidity)
         const tx = await contract.call("dejarMensaje", [mensajeDelUsuario]);
-        
         const hash = tx.receipt.transactionHash;
         bot.sendMessage(chatId, `🎉 ¡Mensaje grabado en la blockchain gratis!\n🔗 Transacción: https://sepolia.etherscan.io/tx/${hash}`);
     } catch (error) {
@@ -53,7 +48,7 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
     }
 });
 
-// --- LÓGICA DE LECTURA (TU CÓDIGO ORIGINAL) ---
+// --- LÓGICA DE LECTURA (ETHERS V5) ---
 async function iniciarLector() {
     if (!TELEGRAM_TOKEN || !CHAT_ID) {
         console.error("❌ ERROR CRÍTICO: Falta configurar TELEGRAM_TOKEN o CHAT_ID.");
@@ -64,7 +59,8 @@ async function iniciarLector() {
 
     try {
         console.log("🔌 Conectando a la blockchain por WebSocket...");
-        provider = new ethers.WebSocketProvider(RPC_WS_URL);
+        // Cambio clave para compatibilidad con Ethers V5
+        provider = new ethers.providers.WebSocketProvider(RPC_WS_URL);
         contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
 
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
@@ -87,9 +83,10 @@ async function iniciarLector() {
             }
         }, 90000);
 
-        if (provider.websocket) {
-            provider.websocket.addEventListener("close", () => reconnect());
-            provider.websocket.addEventListener("error", () => reconnect());
+        // Cambio de sintaxis de WebSocket para Ethers V5
+        if (provider._websocket) {
+            provider._websocket.on("close", () => reconnect());
+            provider._websocket.on("error", () => reconnect());
         }
 
     } catch (e) {
