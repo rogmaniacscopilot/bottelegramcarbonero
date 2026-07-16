@@ -29,26 +29,50 @@ const mensajesPendientes = new Map();
 // 1. INICIALIZAR EL BOT DE TELEGRAM
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 
+// --- FUNCIÓN DETECTIVE: Pregunta a Thirdweb hasta conseguir el txHash ---
+async function esperarTxHash(transactionId, maxIntentos = 15) {
+    for (let intento = 1; intento <= maxIntentos; intento++) {
+        try {
+            // Esperamos 3 segundos entre consultas para no saturar la API
+            await new Promise(resolve => setTimeout(resolve, 3000));
+
+            const response = await fetch(`https://api.thirdweb.com/v1/transactions/${transactionId}`, {
+                method: "GET",
+                headers: {
+                    "x-secret-key": THIRDWEB_SECRET_KEY
+                }
+            });
+            const data = await response.json();
+            
+            // Si ya tiene el hash de la transacción
+            if (data.result && data.result.transactionHash) {
+                return data.result.transactionHash;
+            }
+            
+            console.log(`Intento ${intento}: Buscando txHash para ID: ${transactionId}... (Estado: ${data.result?.status})`);
+        } catch (error) {
+            console.error("Error al consultar el estado de la tx en Thirdweb:", error);
+        }
+    }
+    return null; // Si demora más de 45 segundos, devolvemos null
+}
+
 // --- LÓGICA DE REFECCIÓN DE COMANDO (HINCHA) ---
 bot.onText(/\/gritar (.+)/, async (msg, match) => {
     const originalChatId = msg.chat.id;
     const mensajeDelUsuario = match[1];
     const remitenteNombre = msg.from.username ? `@${msg.from.username}` : msg.from.first_name;
 
-    // Generamos un ID único para esta solicitud de moderación
     const solicitudId = Date.now().toString();
 
-    // Guardamos la información del mensaje temporalmente
     mensajesPendientes.set(solicitudId, {
         originalChatId: originalChatId,
         mensaje: mensajeDelUsuario,
         remitente: remitenteNombre
     });
 
-    // 1. Avisamos al usuario que está en lista de espera
     bot.sendMessage(originalChatId, "⏳ Tu mensaje fue enviado a moderación. Esperando la aprobación del administrador... 💛🖤");
 
-    // 2. Te enviamos la solicitud a vos en tu chat privado (CHAT_ID)
     bot.sendMessage(CHAT_ID, `🔔 **NUEVA SOLICITUD DE MODERACIÓN**\n\n👤 **De:** ${remitenteNombre}\n📝 **Mensaje:** "${mensajeDelUsuario}"\n\n¿Aprobás que se grabe en la blockchain?`, {
         parse_mode: "Markdown",
         reply_markup: {
@@ -64,7 +88,7 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
 
 // --- LÓGICA DE INTERACCIÓN CON LOS BOTONES (SÓLO PARA VOS) ---
 bot.on("callback_query", async (callbackQuery) => {
-    const action = callbackQuery.data; // Ej: "approve_17123123"
+    const action = callbackQuery.data;
     const adminChatId = callbackQuery.message.chat.id;
     const messageId = callbackQuery.message.message_id;
 
@@ -72,7 +96,6 @@ bot.on("callback_query", async (callbackQuery) => {
         const [tipoAccion, solicitudId] = action.split("_");
         const datosMensaje = mensajesPendientes.get(solicitudId);
 
-        // Si por alguna razón el servidor se reinició y el mensaje ya no está en memoria
         if (!datosMensaje) {
             bot.answerCallbackQuery(callbackQuery.id, { text: "Error: La solicitud expiró o el bot se reinició." });
             return;
@@ -81,18 +104,15 @@ bot.on("callback_query", async (callbackQuery) => {
         if (tipoAccion === "approve") {
             bot.answerCallbackQuery(callbackQuery.id, { text: "Procesando en la blockchain..." });
             
-            // Actualizamos tu mensaje en Telegram para que sepas que se está procesando
             bot.editMessageText(`⏳ Procesando y pagando gas para: "${datosMensaje.mensaje}"...`, {
                 chat_id: adminChatId,
                 message_id: messageId
             });
 
             try {
-                // Traducimos el texto a hexadecimal
                 const iface = new ethers.utils.Interface(ABI);
                 const encodedData = iface.encodeFunctionData("dejarMensaje", [datosMensaje.mensaje]);
 
-                // Mandamos la transacción a Thirdweb
                 const response = await fetch("https://api.thirdweb.com/v1/transactions", {
                     method: "POST",
                     headers: {
@@ -113,15 +133,59 @@ bot.on("callback_query", async (callbackQuery) => {
 
                 const data = await response.json();
 
-                if (data.result && data.result.transactionIds) {
-                    // Modificamos tu pantalla de admin confirmando la aprobación
-                    bot.editMessageText(`✅ **APROBADO Y GRABADO**\n\n👤 **De:** ${datosMensaje.remitente}\n📝 **Mensaje:** "${datosMensaje.mensaje}"\n\nLa transacción fue enviada a la blockchain gratis.`, {
+                if (data.result && data.result.transactionIds && data.result.transactionIds[0]) {
+                    const txId = data.result.transactionIds[0];
+
+                    bot.editMessageText(`✅ **APROBADO**\n\n👤 **De:** ${datosMensaje.remitente}\n📝 **Mensaje:** "${datosMensaje.mensaje}"\n\nTransacción en cola (ID: ${txId}). Esperando hash...`, {
                         chat_id: adminChatId,
                         message_id: messageId
                     });
 
-                    // Le avisamos al hincha en su respectivo chat
-                    bot.sendMessage(datosMensaje.originalChatId, `🎉 ¡Tu mensaje fue **aprobado** por el administrador y se está grabando gratis en el mural!\n\n📝 "${datosMensaje.mensaje}"`);
+                    // Le mandamos el mensaje inicial temporal al hincha
+                    const msgEnviado = await bot.sendMessage(
+                        datosMensaje.originalChatId, 
+                        `🎉 ¡Tu mensaje fue **aprobado**!\n\n` +
+                        `📝 **Mensaje:** "${datosMensaje.mensaje}"\n\n` +
+                        `⏳ Procesando y calculando tu recibo blockchain... (el gas corre por nuestra cuenta ⛽)`
+                    );
+
+                    // Arrancamos el polling en segundo plano (no bloquea al bot)
+                    esperarTxHash(txId).then((txHash) => {
+                        if (txHash) {
+                            // Si conseguimos el hash con éxito, editamos el mensaje del usuario con el link exacto
+                            bot.editMessageText(
+                                `🎉 ¡Tu mensaje fue **aprobado** y ya está grabado en la blockchain!\n\n` +
+                                `📝 **Mensaje:** "${datosMensaje.mensaje}"\n\n` +
+                                `🔗 **Ver Transacción Directa:** https://sepolia.etherscan.io/tx/${txHash}\n\n` +
+                                `👁️ Ver todos los eventos del mural:\n` +
+                                `https://sepolia.etherscan.io/address/${PROXY_ADDRESS}#events`,
+                                {
+                                    chat_id: datosMensaje.originalChatId,
+                                    message_id: msgEnviado.message_id,
+                                    parse_mode: "Markdown",
+                                    disable_web_page_preview: true
+                                }
+                            ).catch(err => console.error("Error al editar mensaje de usuario:", err));
+
+                            // También te avisamos a vos en tu chat privado con el hash
+                            bot.sendMessage(adminChatId, `🔗 **Tx Confirmada en Sepolia:** https://sepolia.etherscan.io/tx/${txHash}`);
+                        } else {
+                            // Fallback por si la red Sepolia se traba y tarda demasiado
+                            bot.editMessageText(
+                                `🎉 ¡Tu mensaje fue **aprobado** y enviado a la blockchain!\n\n` +
+                                `📝 **Mensaje:** "${datosMensaje.mensaje}"\n\n` +
+                                `⛓️ Podés ver el historial de mensajes del mural en vivo acá (pestaña 'Events'):\n` +
+                                `https://sepolia.etherscan.io/address/${PROXY_ADDRESS}#events`,
+                                {
+                                    chat_id: datosMensaje.originalChatId,
+                                    message_id: msgEnviado.message_id,
+                                    parse_mode: "Markdown",
+                                    disable_web_page_preview: true
+                                }
+                            ).catch(err => console.error("Error al editar mensaje de usuario:", err));
+                        }
+                    });
+
                 } else {
                     throw new Error(JSON.stringify(data));
                 }
@@ -136,19 +200,16 @@ bot.on("callback_query", async (callbackQuery) => {
             }
 
         } else if (tipoAccion === "reject") {
-            bot.answerCallbackQuery(callbackQuery.id, { text: "Mensaje rechazado con éxito." });
+            bot.answerCallbackQuery(callbackQuery.id, { text: "Mensaje rechazado." });
 
-            // Modificamos tu pantalla confirmando el rechazo
             bot.editMessageText(`❌ **MENSAJE RECHAZADO**\n\n👤 **De:** ${datosMensaje.remitente}\n📝 **Mensaje:** "${datosMensaje.mensaje}"`, {
                 chat_id: adminChatId,
                 message_id: messageId
             });
 
-            // Le avisamos al hincha en su chat
-            bot.sendMessage(datosMensaje.originalChatId, `❌ Tu mensaje "${datosMensaje.mensaje}" fue rechazado por moderación.`);
+            bot.sendMessage(datosMensaje.originalChatId, `❌ Tu mensaje "${datosMensaje.mensaje}" fue rechazado por el moderador.`);
         }
 
-        // Limpiamos la memoria para no acumular basura
         mensajesPendientes.delete(solicitudId);
     }
 });
