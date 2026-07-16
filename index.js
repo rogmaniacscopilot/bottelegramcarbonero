@@ -1,7 +1,6 @@
 const { ethers } = require("ethers");
 const express = require("express");
 const TelegramBot = require("node-telegram-bot-api");
-const CryptoJS = require("crypto-js"); // LIBRERÍA DE ENCRIPTACIÓN
 const app = express();
 
 // --- CONFIGURACIÓN DE SEGURIDAD ---
@@ -11,9 +10,6 @@ const RPC_WS_URL = "wss://ethereum-sepolia-rpc.publicnode.com";
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const CHAT_ID = process.env.CHAT_ID; // Tu ID personal (Moderador)
 const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
-
-// LA CLAVE SECRETA QUE USAREMOS EN RENDER (Con un fallback por seguridad)
-const CLAVE_SECRETA_MURAL = process.env.CLAVE_SECRETA_MURAL || "ClaveS3cr3taCarbonera1891";
 
 // LA SERVER WALLET QUE FONDEASTE EN THIRDWEB
 const SERVER_WALLET_ADDRESS = "0x65E17C4BFdFA3f18bae1c8504e41D6dDF648e5d5";
@@ -59,7 +55,7 @@ async function esperarTxHash(transactionId, maxIntentos = 15) {
     return null;
 }
 
-// --- LÓGICA DE RECEPCIÓN DE COMANDO (HINCHA) ---
+// --- LÓGICA DE REFECCIÓN DE COMANDO (HINCHA) ---
 bot.onText(/\/gritar (.+)/, async (msg, match) => {
     const originalChatId = msg.chat.id;
     const mensajeDelUsuario = match[1];
@@ -112,12 +108,8 @@ bot.on("callback_query", async (callbackQuery) => {
             });
 
             try {
-                // 🔐 ENCRIPTACIÓN CLAVE: Ciframos el mensaje antes de que toque la blockchain
-                const mensajeEncriptado = CryptoJS.AES.encrypt(datosMensaje.mensaje, CLAVE_SECRETA_MURAL).toString();
-
                 const iface = new ethers.utils.Interface(ABI);
-                // Le pasamos el string encriptado a la blockchain en lugar de texto plano
-                const encodedData = iface.encodeFunctionData("dejarMensaje", [mensajeEncriptado]);
+                const encodedData = iface.encodeFunctionData("dejarMensaje", [datosMensaje.mensaje]);
 
                 const response = await fetch("https://api.thirdweb.com/v1/transactions", {
                     method: "POST",
@@ -157,10 +149,10 @@ bot.on("callback_query", async (callbackQuery) => {
                     esperarTxHash(txId).then((txHash) => {
                         if (txHash) {
                             bot.editMessageText(
-                                `🎉 ¡Tu mensaje fue **aprobado** y ya está grabado en la blockchain de forma privada!\n\n` +
+                                `🎉 ¡Tu mensaje fue **aprobado** y ya está grabado en la blockchain!\n\n` +
                                 `📝 **Mensaje:** "${datosMensaje.mensaje}"\n\n` +
-                                `🔗 **Ver Transacción Encriptada:** https://sepolia.etherscan.io/tx/${txHash}\n\n` +
-                                `👁️ Ver todos los eventos en vivo:\n` +
+                                `🔗 **Ver Transacción Directa:** https://sepolia.etherscan.io/tx/${txHash}\n\n` +
+                                `👁️ Ver todos los eventos del mural:\n` +
                                 `https://sepolia.etherscan.io/address/${PROXY_ADDRESS}#events`,
                                 {
                                     chat_id: datosMensaje.originalChatId,
@@ -170,12 +162,12 @@ bot.on("callback_query", async (callbackQuery) => {
                                 }
                             ).catch(err => console.error("Error al editar mensaje de usuario:", err));
 
-                            bot.sendMessage(adminChatId, `🔗 **Tx Privada en Sepolia:** https://sepolia.etherscan.io/tx/${txHash}`);
+                            bot.sendMessage(adminChatId, `🔗 **Tx Confirmada en Sepolia:** https://sepolia.etherscan.io/tx/${txHash}`);
                         } else {
                             bot.editMessageText(
                                 `🎉 ¡Tu mensaje fue **aprobado** y enviado a la blockchain!\n\n` +
                                 `📝 **Mensaje:** "${datosMensaje.mensaje}"\n\n` +
-                                `⛓️ Podés ver el historial de mensajes cifrados en vivo acá:\n` +
+                                `⛓️ Podés ver el historial de mensajes del mural en vivo acá (pestaña 'Events'):\n` +
                                 `https://sepolia.etherscan.io/address/${PROXY_ADDRESS}#events`,
                                 {
                                     chat_id: datosMensaje.originalChatId,
@@ -230,26 +222,8 @@ async function iniciarLector() {
         contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
 
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
-            console.log(`\n¡Llegó un mensaje de la blockchain!: ${mensaje}`);
-            
-            let mensajeAmostrar = mensaje;
-
-            // 🔓 DESENCRIPTACIÓN SALVAVIDAS: Intentamos descifrar el mensaje
-            try {
-                const bytes = CryptoJS.AES.decrypt(mensaje, CLAVE_SECRETA_MURAL);
-                const descifrado = bytes.toString(CryptoJS.enc.Utf8);
-                
-                // Si descifró con éxito y contiene texto, lo guardamos
-                if (descifrado && descifrado.trim() !== "") {
-                    mensajeAmostrar = descifrado;
-                }
-            } catch (e) {
-                // Si falla (por ejemplo, porque era un mensaje de la V3 sin cifrar),
-                // dejamos el texto original para que el bot no tire error
-                console.log("Aviso: No se pudo desencriptar el mensaje. Mostrando en texto claro.");
-            }
-
-            const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensajeAmostrar}`;
+            console.log(`\n¡Llegó un mensaje! De: ${remitente} | Texto: ${mensaje}`);
+            const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensaje}`;
             bot.sendMessage(CHAT_ID, textoTelegram);
         });
 
@@ -289,7 +263,7 @@ function reconnect() {
 // --- SERVIDOR FANTASMA PARA RENDER ---
 const PORT = process.env.PORT || 3000;
 app.get("/", (req, res) => {
-    res.send("Bot Carbonero escuchando, moderando y cifrando en la blockchain 24/7 💛🖤");
+    res.send("Bot Carbonero escuchando y moderando mensajes en la blockchain 24/7 💛🖤");
 });
 
 app.listen(PORT, () => {
