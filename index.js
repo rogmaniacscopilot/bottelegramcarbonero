@@ -1,5 +1,7 @@
 const { ethers } = require("ethers");
 const express = require("express");
+const { ThirdwebSDK } = require("@thirdweb-dev/sdk");
+const TelegramBot = require("node-telegram-bot-api");
 const app = express();
 
 // --- CONFIGURACIÓN DE SEGURIDAD ---
@@ -8,6 +10,8 @@ const RPC_WS_URL = "wss://ethereum-sepolia-rpc.publicnode.com";
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const CHAT_ID = process.env.CHAT_ID;
+const THIRDWEB_CLIENT_ID = process.env.THIRDWEB_CLIENT_ID;
+const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
 
 const ABI = [
     "event NuevoMensajeAvisado(address indexed remitente, string mensaje)"
@@ -17,9 +21,42 @@ let provider;
 let contratoCarbonero;
 let heartbeatInterval;
 
-async function iniciarBot() {
+// 1. INICIALIZAR EL BOT DE TELEGRAM PARA RECIBIR COMANDOS
+const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
+
+// 2. INICIALIZAR THIRDWEB PARA PAGAR EL GAS
+const sdk = ThirdwebSDK.fromPrivateKey(
+    THIRDWEB_SECRET_KEY,
+    "sepolia",
+    { clientId: THIRDWEB_CLIENT_ID }
+);
+
+// --- LÓGICA DE ESCRITURA (THIRDWEB) ---
+bot.onText(/\/gritar (.+)/, async (msg, match) => {
+    const chatId = msg.chat.id;
+    const mensajeDelUsuario = match[1];
+
+    try {
+        bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
+        
+        // Obtenemos el contrato a través de Thirdweb
+        const contract = await sdk.getContract(PROXY_ADDRESS);
+        
+        // Ejecutamos la función (Asegurate de que "dejarMensaje" sea el nombre correcto en tu contrato Solidity)
+        const tx = await contract.call("dejarMensaje", [mensajeDelUsuario]);
+        
+        const hash = tx.receipt.transactionHash;
+        bot.sendMessage(chatId, `🎉 ¡Mensaje grabado en la blockchain gratis!\n🔗 Transacción: https://sepolia.etherscan.io/tx/${hash}`);
+    } catch (error) {
+        console.error("Error en Thirdweb:", error);
+        bot.sendMessage(chatId, "❌ Hubo un error al intentar grabar el mensaje. Revisa el saldo del Server Wallet.");
+    }
+});
+
+// --- LÓGICA DE LECTURA (TU CÓDIGO ORIGINAL) ---
+async function iniciarLector() {
     if (!TELEGRAM_TOKEN || !CHAT_ID) {
-        console.error("❌ ERROR CRÍTICO: Falta configurar TELEGRAM_TOKEN o CHAT_ID en Render.");
+        console.error("❌ ERROR CRÍTICO: Falta configurar TELEGRAM_TOKEN o CHAT_ID.");
         return;
     }
 
@@ -33,19 +70,11 @@ async function iniciarBot() {
         contratoCarbonero.on("NuevoMensajeAvisado", async (remitente, mensaje) => {
             console.log(`\n¡Llegó un mensaje! De: ${remitente} | Texto: ${mensaje}`);
             const textoTelegram = `💛🖤 ¡NUEVO MENSAJE CARBONERO!\n\nDe: ${remitente}\nMensaje: ${mensaje}`;
-            const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage?chat_id=${CHAT_ID}&text=${encodeURIComponent(textoTelegram)}`;
-
-            try {
-                await fetch(url);
-                console.log("✅ ¡Aviso enviado con éxito a tu Telegram!");
-            } catch (error) {
-                console.error("❌ Falló el envío:", error);
-            }
+            bot.sendMessage(CHAT_ID, textoTelegram);
         });
 
         console.log("🎧 Escuchando nuevos mensajes en el Mural Carbonero...");
 
-        // --- EL LATIDO DE CORAZÓN OPTIMIZADO (90 SEGUNDOS) ---
         heartbeatInterval = setInterval(async () => {
             try {
                 if (provider) {
@@ -53,22 +82,14 @@ async function iniciarBot() {
                     console.log("💓 Latido: Conexión con la blockchain activa.");
                 }
             } catch (err) {
-                console.log("💔 Latido fallido. La conexión se quedó sorda. Reconectando...");
+                console.log("💔 Latido fallido. Reconectando...");
                 reconnect();
             }
-        }, 90000); // 90000 ms = 90 segundos
+        }, 90000);
 
-        // Monitoreo seguro de cierre de socket (con encadenamiento estrecho por si no está listo)
         if (provider.websocket) {
-            provider.websocket.addEventListener("close", () => {
-                console.log("🔌 El socket se cerró de forma remota. Intentando reconectar...");
-                reconnect();
-            });
-
-            provider.websocket.addEventListener("error", (e) => {
-                console.error("⚠️ Error detectado en el socket:", e);
-                reconnect();
-            });
+            provider.websocket.addEventListener("close", () => reconnect());
+            provider.websocket.addEventListener("error", () => reconnect());
         }
 
     } catch (e) {
@@ -82,17 +103,16 @@ function reconnect() {
     if (provider) {
         try { provider.destroy(); } catch(e) {}
     }
-    console.log("🔄 Intentando reconectar en 5 segundos...");
-    setTimeout(iniciarBot, 5000);
+    setTimeout(iniciarLector, 5000);
 }
 
 // --- SERVIDOR FANTASMA PARA RENDER ---
 const PORT = process.env.PORT || 3000;
 app.get("/", (req, res) => {
-    res.send("Bot Carbonero escuchando la blockchain 24/7 💛🖤");
+    res.send("Bot Carbonero escuchando y escribiendo en la blockchain 24/7 💛🖤");
 });
 
 app.listen(PORT, () => {
     console.log(`Servidor fantasma encendido en el puerto ${PORT}`);
-    iniciarBot(); 
+    iniciarLector(); 
 });
