@@ -1,6 +1,5 @@
 const { ethers } = require("ethers");
 const express = require("express");
-const { ThirdwebSDK } = require("@thirdweb-dev/sdk");
 const TelegramBot = require("node-telegram-bot-api");
 const app = express();
 
@@ -10,8 +9,10 @@ const RPC_WS_URL = "wss://ethereum-sepolia-rpc.publicnode.com";
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const CHAT_ID = process.env.CHAT_ID;
-const THIRDWEB_CLIENT_ID = process.env.THIRDWEB_CLIENT_ID;
 const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
+
+// LA SERVER WALLET QUE FONDEASTE EN THIRDWEB
+const SERVER_WALLET_ADDRESS = "0x65E17C4BFdFA3f18bae1c8504e41D6dDF648e5d5";
 
 const ABI = [
     "event NuevoMensajeAvisado(address indexed remitente, string mensaje)"
@@ -24,27 +25,47 @@ let heartbeatInterval;
 // 1. INICIALIZAR EL BOT DE TELEGRAM
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 
-// 2. INICIALIZAR THIRDWEB
-const sdk = ThirdwebSDK.fromPrivateKey(
-    THIRDWEB_SECRET_KEY,
-    "sepolia",
-    { clientId: THIRDWEB_CLIENT_ID }
-);
-
-// --- LÓGICA DE ESCRITURA (THIRDWEB) ---
+// --- LÓGICA DE ESCRITURA (API DIRECTA DE THIRDWEB) ---
 bot.onText(/\/gritar (.+)/, async (msg, match) => {
     const chatId = msg.chat.id;
     const mensajeDelUsuario = match[1];
 
     try {
         bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
-        const contract = await sdk.getContract(PROXY_ADDRESS);
-        const tx = await contract.call("dejarMensaje", [mensajeDelUsuario]);
-        const hash = tx.receipt.transactionHash;
-        bot.sendMessage(chatId, `🎉 ¡Mensaje grabado en la blockchain gratis!\n🔗 Transacción: https://sepolia.etherscan.io/tx/${hash}`);
+
+        // Llamamos a la API de Thirdweb directo, sin SDKs complejos
+        const response = await fetch("https://api.thirdweb.com/v1/transactions", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "x-secret-key": THIRDWEB_SECRET_KEY
+            },
+            body: JSON.stringify({
+                chainId: "11155111", // ID de Sepolia
+                from: SERVER_WALLET_ADDRESS,
+                transactions: [
+                    {
+                        type: "contractCall",
+                        contractAddress: PROXY_ADDRESS,
+                        method: "function dejarMensaje(string)",
+                        params: [mensajeDelUsuario]
+                    }
+                ]
+            })
+        });
+
+        const data = await response.json();
+        console.log("Respuesta de Thirdweb API:", data);
+
+        if (data.result && data.result.queueId) {
+            bot.sendMessage(chatId, `🎉 ¡Tu mensaje fue puesto en cola y se está grabando gratis en la blockchain!\nEn unos segundos aparecerá mágicamente en el mural.`);
+        } else {
+            throw new Error(JSON.stringify(data));
+        }
+
     } catch (error) {
-        console.error("Error en Thirdweb:", error);
-        bot.sendMessage(chatId, "❌ Hubo un error al intentar grabar el mensaje. Revisa el saldo del Server Wallet.");
+        console.error("Error al usar la API de Thirdweb:", error);
+        bot.sendMessage(chatId, "❌ Hubo un error al intentar grabar el mensaje. Asegurate de que la Wallet del Servidor tenga saldo.");
     }
 });
 
@@ -59,7 +80,6 @@ async function iniciarLector() {
 
     try {
         console.log("🔌 Conectando a la blockchain por WebSocket...");
-        // Cambio clave para compatibilidad con Ethers V5
         provider = new ethers.providers.WebSocketProvider(RPC_WS_URL);
         contratoCarbonero = new ethers.Contract(PROXY_ADDRESS, ABI, provider);
 
@@ -83,7 +103,6 @@ async function iniciarLector() {
             }
         }, 90000);
 
-        // Cambio de sintaxis de WebSocket para Ethers V5
         if (provider._websocket) {
             provider._websocket.on("close", () => reconnect());
             provider._websocket.on("error", () => reconnect());
