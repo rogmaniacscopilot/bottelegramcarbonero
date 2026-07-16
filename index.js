@@ -14,7 +14,6 @@ const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
 // LA SERVER WALLET QUE FONDEASTE EN THIRDWEB
 const SERVER_WALLET_ADDRESS = "0x65E17C4BFdFA3f18bae1c8504e41D6dDF648e5d5";
 
-// Agregamos la función al ABI para que Ethers sepa cómo traducirla
 const ABI = [
     "event NuevoMensajeAvisado(address indexed remitente, string mensaje)",
     "function dejarMensaje(string)" 
@@ -35,11 +34,11 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
     try {
         bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
 
-        // MAGIA DE ETHERS: Traducimos el texto a la "Data" hexadecimal que pide Thirdweb
+        // Traducimos el texto a la "Data" hexadecimal que pide Thirdweb
         const iface = new ethers.utils.Interface(ABI);
         const encodedData = iface.encodeFunctionData("dejarMensaje", [mensajeDelUsuario]);
 
-        // Llamamos a la API de Thirdweb pasándole exactamente lo que pide (to y data)
+        // Llamamos a la API de Thirdweb pasándole exactamente lo que pide
         const response = await fetch("https://api.thirdweb.com/v1/transactions", {
             method: "POST",
             headers: {
@@ -61,7 +60,8 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
         const data = await response.json();
         console.log("Respuesta de Thirdweb API:", data);
 
-        if (data.result && data.result.queueId) {
+        // CORRECCIÓN AQUÍ: Ahora comprobamos correctamente "transactionIds"
+        if (data.result && data.result.transactionIds) {
             bot.sendMessage(chatId, `🎉 ¡Tu mensaje fue puesto en cola y se está grabando gratis en la blockchain!\nEn unos segundos aparecerá mágicamente en el mural.`);
         } else {
             throw new Error(JSON.stringify(data));
