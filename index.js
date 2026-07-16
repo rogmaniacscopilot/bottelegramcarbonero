@@ -14,8 +14,10 @@ const THIRDWEB_SECRET_KEY = process.env.THIRDWEB_SECRET_KEY;
 // LA SERVER WALLET QUE FONDEASTE EN THIRDWEB
 const SERVER_WALLET_ADDRESS = "0x65E17C4BFdFA3f18bae1c8504e41D6dDF648e5d5";
 
+// Agregamos la función al ABI para que Ethers sepa cómo traducirla
 const ABI = [
-    "event NuevoMensajeAvisado(address indexed remitente, string mensaje)"
+    "event NuevoMensajeAvisado(address indexed remitente, string mensaje)",
+    "function dejarMensaje(string)" 
 ];
 
 let provider;
@@ -25,7 +27,7 @@ let heartbeatInterval;
 // 1. INICIALIZAR EL BOT DE TELEGRAM
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 
-// --- LÓGICA DE ESCRITURA (API DIRECTA DE THIRDWEB) ---
+// --- LÓGICA DE ESCRITURA (API DIRECTA + ETHERS) ---
 bot.onText(/\/gritar (.+)/, async (msg, match) => {
     const chatId = msg.chat.id;
     const mensajeDelUsuario = match[1];
@@ -33,7 +35,11 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
     try {
         bot.sendMessage(chatId, "⏳ Conectando con el mural y preparando la transacción gratis...");
 
-        // Llamamos a la API de Thirdweb directo, sin SDKs complejos
+        // MAGIA DE ETHERS: Traducimos el texto a la "Data" hexadecimal que pide Thirdweb
+        const iface = new ethers.utils.Interface(ABI);
+        const encodedData = iface.encodeFunctionData("dejarMensaje", [mensajeDelUsuario]);
+
+        // Llamamos a la API de Thirdweb pasándole exactamente lo que pide (to y data)
         const response = await fetch("https://api.thirdweb.com/v1/transactions", {
             method: "POST",
             headers: {
@@ -41,14 +47,12 @@ bot.onText(/\/gritar (.+)/, async (msg, match) => {
                 "x-secret-key": THIRDWEB_SECRET_KEY
             },
             body: JSON.stringify({
-                chainId: "11155111", // ID de Sepolia
+                chainId: "11155111", 
                 from: SERVER_WALLET_ADDRESS,
                 transactions: [
                     {
-                        type: "contractCall",
-                        contractAddress: PROXY_ADDRESS,
-                        method: "function dejarMensaje(string)",
-                        params: [mensajeDelUsuario]
+                        to: PROXY_ADDRESS,
+                        data: encodedData
                     }
                 ]
             })
