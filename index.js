@@ -3,8 +3,11 @@ const express = require("express");
 const TelegramBot = require("node-telegram-bot-api");
 const app = express();
 
+
 process.on("uncaughtException", (error) => {
-    console.error("⚠️ Error crítico esquivado (posible fallo de WebSocket en ethers.js):", error.message);
+    console.error("⚠️ Error capturado:", error.message);
+    
+    process.exit(1); 
 });
 
 // --- CONFIGURACIÓN DE SEGURIDAD ---
