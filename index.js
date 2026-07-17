@@ -3,6 +3,10 @@ const express = require("express");
 const TelegramBot = require("node-telegram-bot-api");
 const app = express();
 
+process.on("uncaughtException", (error) => {
+    console.error("⚠️ Error crítico esquivado (posible fallo de WebSocket en ethers.js):", error.message);
+});
+
 // --- CONFIGURACIÓN DE SEGURIDAD ---
 const PROXY_ADDRESS = "0xB4047FD588b8477491A571Bd2522DDE5BE10FD7f";
 const RPC_WS_URL = "wss://ethereum-sepolia-rpc.publicnode.com";
