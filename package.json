@@ -9,7 +9,6 @@
   "dependencies": {
     "ethers": "^5.7.2",
     "express": "^4.19.2",
-    "@thirdweb-dev/sdk": "^4.0.0",
     "node-telegram-bot-api": "^0.65.0"
   }
 }
