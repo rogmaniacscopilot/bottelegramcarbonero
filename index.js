@@ -8,7 +8,7 @@ const app = express();
 process.on("uncaughtException", (error) => {
     // 1. Detectamos el bug específico de Ethers v5 con el RPC tardío
     if (error.message && error.message.includes("reading 'callback'")) {
-        console.warn("👻 Fantasma evadido: Mensaje tardío del RPC ignorado. El bot sigue vivo.");
+        console.warn("👻 Fantasma evadido: Mensaje tardío del RPC ignorado. El bot sigue vivo TEST.");
         return; // Retornamos para NO apagar el bot.
     }
 
