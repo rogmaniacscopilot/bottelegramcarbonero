@@ -4,10 +4,22 @@ const TelegramBot = require("node-telegram-bot-api");
 const app = express();
 
 
+// --- MANEJO DE ERRORES GLOBALES (ESTABILIDAD) ---
 process.on("uncaughtException", (error) => {
-    console.error("⚠️ Error capturado:", error.message);
-    
+    // 1. Detectamos el bug específico de Ethers v5 con el RPC tardío
+    if (error.message && error.message.includes("reading 'callback'")) {
+        console.warn("👻 Fantasma evadido: Mensaje tardío del RPC ignorado. El bot sigue vivo.");
+        return; // Retornamos para NO apagar el bot.
+    }
+
+    // 2. Si es CUALQUIER otro error, dejamos que crashee para que Render lo reinicie
+    console.error("⚠️ Excepción crítica no capturada:", error.message);
     process.exit(1); 
+});
+
+process.on("unhandledRejection", (reason, promise) => {
+    console.error("⚠️ Promesa rechazada no manejada:", reason);
+    // Dejamos que Render decida si debe reiniciar
 });
 
 // --- CONFIGURACIÓN DE SEGURIDAD ---
